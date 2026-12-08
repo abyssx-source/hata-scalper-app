@@ -1,0 +1,1 @@
+# hata-scalper-app
