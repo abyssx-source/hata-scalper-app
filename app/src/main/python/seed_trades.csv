@@ -1,0 +1,6 @@
+pair,strategi,masuk,keluar,harga_masuk,harga_keluar,kuantiti,kos_rm,hasil_rm,untung_rugi_rm,sebab_masuk,sebab_keluar
+BTCMYR,breakout,2026-12-09 01:55,2026-12-09 02:30,194367.0,198261.0,0.00153730,300,303.57,3.57,"Breakout melepasi 194,167.00",Take profit
+BTCMYR,ma,2026-12-09 01:35,2026-12-09 02:30,194264.0,198261.0,0.00153811,300,303.73,3.73,MA9 silang atas MA21,Take profit
+SOLMYR,breakout,2026-12-09 01:40,2026-12-09 02:08,247.624,251.474,1.20666939,300,302.23,2.23,Breakout melepasi 245.90,Take profit
+SOLMYR,breakout,2026-12-09 02:10,2026-12-09 06:01,252.126,248.876,1.18512172,300,293.77,-6.23,Breakout melepasi 250.70,Cut loss
+XRPMYR,rsi,2026-12-09 00:55,2026-12-09 02:30,3.26363,3.31434,91.55446801,300,302.23,2.23,RSI jatuh bawah 30 (0.0),Take profit

@@ -1,5 +1,5 @@
 """
-Bot dagangan Hata - v1.3 MOD PAPER (berbilang syiling dan strategi serentak)
+Bot dagangan Hata - v1.4 MOD PAPER (berbilang syiling dan strategi serentak)
 - Ambil harga live BTC/MYR dari Hata (REST setiap beberapa saat + WebSocket)
 - Jalankan beberapa strategi serentak, setiap satu dengan akaun paper sendiri
 - Papan pemuka dalam browser: http://127.0.0.1:8765
@@ -36,7 +36,86 @@ os.makedirs(DATA, exist_ok=True)
 LABELS = {"rsi": "RSI terlebih jual", "ma": "Silang purata (MA)", "breakout": "Breakout", "limit": "Harga had"}
 
 _sim_clock = [None]
-RUN = {"paused": False}
+RUN = {"paused": False, "restart": False}
+UI_API = "HATA-UI-API:4"          # papan pemuka mesti mempunyai penanda ini
+
+# Syiling patuh Syariah (senarai SC) yang ada pasangan MYR di Hata
+SHARIAH = ["BTCMYR", "ETHMYR", "SOLMYR", "XRPMYR", "ADAMYR", "XLMMYR", "LTCMYR", "BCHMYR",
+           "LINKMYR", "AVAXMYR", "UNIMYR", "DOTMYR", "ATOMMYR", "WLDMYR"]
+
+# Tetapan yang boleh diubah dari papan pemuka: jenis, min, maks
+EDITABLE = {
+    "TP_PCT": (float, 0.1, 50), "SL_PCT": (float, 0.1, 50), "MAX_HOLD_MIN": (int, 0, 10080),
+    "TRADE_SIZE_RM": (float, 10, 50000), "PAPER_START_RM": (float, 10, 1000000),
+    "FEE_PCT": (float, 0, 2), "SLIP_PCT": (float, 0, 2),
+    "MAX_TRADES_PER_DAY": (int, 1, 200), "MAX_DAILY_LOSS_RM": (float, 1, 1000000),
+    "RSI_LEVEL": (int, 5, 50), "MA_FAST": (int, 2, 100), "MA_SLOW": (int, 3, 300), "BREAKOUT_N": (int, 2, 300),
+    "POLL_SECONDS": (int, 3, 120), "TIMEFRAME": (int, 1, 240),
+    "PAIRS": (list, None, None), "STRATEGIES": (list, None, None),
+}
+RESTART_KEYS = {"PAIRS", "STRATEGIES", "TIMEFRAME"}
+SETTINGS_FILE = os.path.join(DATA, "settings.json")
+
+
+def load_settings():
+    try:
+        with open(SETTINGS_FILE) as f:
+            for k, v in json.load(f).items():
+                if k in EDITABLE:
+                    setattr(C, k, v)
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log(f"settings.json tidak sah, diabaikan: {e}")
+
+
+def current_settings():
+    return {k: getattr(C, k, None) for k in EDITABLE}
+
+
+def apply_settings(new):
+    """Sahkan, simpan dan guna tetapan. Pulangkan (ralat, perlu_mula_semula)."""
+    clean = {}
+    for k, v in new.items():
+        if k not in EDITABLE:
+            continue
+        typ, lo, hi = EDITABLE[k]
+        try:
+            if typ is list:
+                v = [str(x).strip().upper() if k == "PAIRS" else str(x).strip().lower() for x in v]
+                if k == "PAIRS":
+                    v = [x for x in v if x in SHARIAH]
+                if k == "STRATEGIES":
+                    v = [x for x in v if x in LABELS]
+                if not v:
+                    return f"Pilih sekurang-kurangnya satu untuk {k}.", False
+            else:
+                v = typ(v)
+                if not (lo <= v <= hi):
+                    return f"{k} mesti antara {lo} dan {hi}.", False
+        except Exception:
+            return f"Nilai {k} tidak sah.", False
+        clean[k] = v
+    if "TIMEFRAME" in clean and clean["TIMEFRAME"] not in (1, 5, 15, 30, 60, 240):
+        return "Saiz candle mesti 1, 5, 15, 30, 60 atau 240 minit.", False
+    fast, slow = clean.get("MA_FAST", C.MA_FAST), clean.get("MA_SLOW", C.MA_SLOW)
+    if fast >= slow:
+        return "MA pantas mesti lebih kecil daripada MA perlahan.", False
+    def _same(a, b):
+        return sorted(a) == sorted(b) if isinstance(a, list) and isinstance(b, list) else a == b
+    restart = any(k in RESTART_KEYS and not _same(clean[k], getattr(C, k, None)) for k in clean)
+    saved = {}
+    try:
+        with open(SETTINGS_FILE) as f:
+            saved = json.load(f)
+    except Exception:
+        pass
+    saved.update(clean)
+    with open(SETTINGS_FILE, "w") as f:
+        json.dump(saved, f, indent=1)
+    for k, v in clean.items():
+        setattr(C, k, v)
+    return None, restart
 EVENTS = collections.deque(maxlen=80)
 UI_CMDS = []
 UI_LOCK = threading.Lock()
@@ -199,7 +278,21 @@ class Engine:
         self.trade_file = os.path.join(DATA, f"trades_paper_{hub.pair}_{strat}.csv")
         self.state_file = os.path.join(DATA, f"state_paper_{hub.pair}_{strat}.json")
         self._migrate_old()
+        self._migrate_csv()
         self.st = self._load_state()
+
+    def _migrate_csv(self):
+        """Tambah lajur 'sah' pada fail trade lama."""
+        if not os.path.exists(self.trade_file):
+            return
+        with open(self.trade_file, newline="") as f:
+            rows = list(csv.reader(f))
+        if rows and "sah" not in rows[0]:
+            rows[0].append("sah")
+            for r in rows[1:]:
+                r.append("ya")
+            with open(self.trade_file, "w", newline="") as f:
+                csv.writer(f).writerows(rows)
 
     def _migrate_old(self):
         """Fail versi lama (BTC sahaja) dipindahkan ke nama baharu."""
@@ -232,8 +325,8 @@ class Engine:
         with open(self.trade_file, "a", newline="") as f:
             w = csv.writer(f)
             if new:
-                w.writerow(["masuk", "keluar", "harga_masuk", "harga_keluar", "kuantiti_btc",
-                            "kos_rm", "hasil_rm", "untung_rugi_rm", "sebab_masuk", "sebab_keluar"])
+                w.writerow(["masuk", "keluar", "harga_masuk", "harga_keluar", "kuantiti",
+                            "kos_rm", "hasil_rm", "untung_rugi_rm", "sebab_masuk", "sebab_keluar", "sah"])
             w.writerow(row)
 
     def send(self, text):
@@ -289,8 +382,11 @@ class Engine:
         s["day_pnl"] += pnl; s["total_pnl"] += pnl; s["n"] += 1; s["wins"] += pnl > 0
         self._save_state()
         self._append_trade([tstr(p["t"]), now().strftime("%Y-%m-%d %H:%M"), float(f"{p['entry']:.6g}"), float(f"{fill:.6g}"),
-                            f"{p['qty']:.8f}", round(p["cost"], 2), round(net, 2), round(pnl, 2), p["why"], why])
+                            f"{p['qty']:.8f}", round(p["cost"], 2), round(net, 2), round(pnl, 2), p["why"], why,
+                            "tidak" if p.get("gap") else "ya"])
         wr = s["wins"] / s["n"] * 100
+        if p.get("gap"):
+            why += " (terjejas jurang)"
         self.send(f"JUAL @ {fp(fill)} ({why})\nUntung/rugi: {rm(pnl)}\n"
                   f"Hari ini {rm(s['day_pnl'])} | Jumlah {rm(s['total_pnl'])} | Win rate {wr:.0f}% ({s['n']} trade)")
 
@@ -321,6 +417,7 @@ class Hub:
         self.candle_file = os.path.join(DATA, f"candles_{pair}_{C.TIMEFRAME}m.csv")
         self.change = None
         self.candles = self._load_candles()
+        self.last_seen = (self.candles[-1]["t"] + C.TIMEFRAME * 60) if self.candles else None
         self.cur = None
         self.last_price = None
         self.updated = 0
@@ -364,7 +461,22 @@ class Hub:
         for e in self.engines:
             e.on_candle_close(self.candles)
 
+    def _check_gap(self):
+        t = _sim_clock[0] if _sim_clock[0] is not None else time.time()
+        gap_limit = max(15 * 60, 3 * C.TIMEFRAME * 60)
+        if self.last_seen and t - self.last_seen > gap_limit:
+            hrs = (t - self.last_seen) / 3600
+            self.candles, self.cur = [], None            # panaskan semula strategi dengan data baharu
+            hit = 0
+            for e in self.engines:
+                if e.st["pos"] and not e.st["pos"].get("gap"):
+                    e.st["pos"]["gap"] = True; e._save_state(); hit += 1
+            self.tg.send(f"{self.pair}: bot terhenti {hrs:.1f} jam. Strategi dipanaskan semula"
+                         + (f"; {hit} posisi ditanda 'terjejas' dan tidak dikira dalam statistik." if hit else "."))
+        self.last_seen = t
+
     def update_candle(self, k):
+        self._check_gap()
         if self.cur and k["t"] > self.cur["t"]:
             self.on_candle_close(self.cur)
         if not self.cur or k["t"] >= self.cur["t"]:
@@ -391,6 +503,32 @@ class Fleet:
         self.hubs = {p: Hub(p, tg) for p in pairs()}
         self.ws_ok = False
         self.last_poll = 0
+        self._import_seed()
+
+    def _import_seed(self):
+        """Import trade sah dari versi PC (sekali sahaja, dalam app baharu)."""
+        flag = os.path.join(DATA, ".seed_done")
+        if os.path.exists(flag):
+            return
+        try:
+            text = pkgutil.get_data(__name__, "seed_trades.csv").decode("utf-8")
+        except Exception:
+            text = None
+        open(flag, "w").close()
+        if not text:
+            return
+        n = 0
+        for r in csv.DictReader(text.splitlines()):
+            e = self.engine(r["pair"], r["strategi"])
+            if not e:
+                continue
+            pnl = float(r["untung_rugi_rm"])
+            e._append_trade([r["masuk"], r["keluar"], r["harga_masuk"], r["harga_keluar"], r["kuantiti"],
+                             r["kos_rm"], r["hasil_rm"], r["untung_rugi_rm"], r["sebab_masuk"], r["sebab_keluar"], "ya"])
+            e.st["cash"] += pnl; e.st["total_pnl"] += pnl; e.st["n"] += 1; e.st["wins"] += pnl > 0
+            e._save_state(); n += 1
+        if n:
+            self.tg.send(f"{n} trade paper sah dari PC telah diimport.")
 
     def engine(self, pair, strat):
         h = self.hubs.get(pair)
@@ -539,25 +677,48 @@ def acct_summary(e, lp):
     return s, unreal
 
 
-def snapshot(fleet, pair=None):
+def trade_rows(e):
+    out = []
+    for r in read_trades(e.trade_file, 5000):
+        try:
+            out.append({"pair": e.hub.pair, "coin": e.coin, "key": e.strat, "masuk": r.get("masuk"),
+                        "keluar": r.get("keluar"), "pnl": float(r.get("untung_rugi_rm") or 0),
+                        "sah": (r.get("sah") or "ya") != "tidak", "why": r.get("sebab_keluar") or ""})
+        except Exception:
+            pass
+    return out
+
+
+def stats(rows):
+    v = [r for r in rows if r["sah"]]
+    return {"n": len(v), "wins": sum(1 for r in v if r["pnl"] > 0), "pnl": round(sum(r["pnl"] for r in v), 2),
+            "bad": len(rows) - len(v)}
+
+
+def snapshot(fleet, pair=None, with_trades=False):
     hub = fleet.hubs.get(pair) or next(iter(fleet.hubs.values()))
     lp = hub.last_price
-    ks = hub.candles[-150:] + ([hub.cur] if hub.cur else [])
+    ks = hub.candles[-300:] + ([hub.cur] if hub.cur else [])
     live = hub.candles + ([hub.cur] if hub.cur else [])
     strats = []
     for e in hub.engines:
         s, unreal = acct_summary(e, lp)
         strats.append({"key": e.strat, "label": LABELS[e.strat], "state": s, "unreal": unreal,
                        "need": need(e.strat), "indicator": indicator_text(e.strat, live),
-                       "trades": read_trades(e.trade_file)})
-    coins, ranking = [], []
+                       "trades": read_trades(e.trade_file), "stat": stats(trade_rows(e))})
+    coins, ranking, all_trades = [], [], []
     for p, h in fleet.hubs.items():
-        tot = sum(e.st["total_pnl"] for e in h.engines)
-        coins.append({"pair": p, "coin": p.replace("MYR", ""), "price": h.last_price, "change": h.change,
-                      "pnl": tot, "open": sum(1 for e in h.engines if e.st["pos"]), "n": sum(e.st["n"] for e in h.engines)})
+        cst = {"n": 0, "pnl": 0.0}
         for e in h.engines:
+            rows = trade_rows(e)
+            if with_trades:
+                all_trades += rows
+            st = stats(rows)
+            cst["n"] += st["n"]; cst["pnl"] += st["pnl"]
             ranking.append({"pair": p, "coin": p.replace("MYR", ""), "key": e.strat, "label": LABELS[e.strat],
-                            "pnl": e.st["total_pnl"], "n": e.st["n"], "wins": e.st["wins"], "open": bool(e.st["pos"])})
+                            "pnl": st["pnl"], "n": st["n"], "wins": st["wins"], "open": bool(e.st["pos"])})
+        coins.append({"pair": p, "coin": p.replace("MYR", ""), "price": h.last_price, "change": h.change,
+                      "pnl": round(cst["pnl"], 2), "open": sum(1 for e in h.engines if e.st["pos"]), "n": cst["n"]})
     ranking.sort(key=lambda x: (-x["pnl"], -x["n"]))
     return {
         "pair": hub.pair, "coin": hub.pair.replace("MYR", ""), "tf": C.TIMEFRAME, "tp": C.TP_PCT, "sl": C.SL_PCT,
@@ -570,13 +731,29 @@ def snapshot(fleet, pair=None):
         "nCandles": len(hub.candles),
         "candles": [{"t": k["t"], "o": k["o"], "h": k["h"], "l": k["l"], "c": k["c"]} for k in ks],
         "strategies": strats, "coins": coins, "ranking": ranking, "events": list(EVENTS),
+        "settings": current_settings(), "shariah": SHARIAH, "labels": LABELS,
+        "allTrades": all_trades if with_trades else None,
     }
 
 
 _SRV = {"server": None, "fleet": None}
 
 
+_PAGE = {"html": None, "t": 0}
+
+
 def load_page():
+    url = getattr(C, "DASHBOARD_URL", "")
+    if url and requests and time.time() - _PAGE["t"] > 300:
+        _PAGE["t"] = time.time()
+        try:
+            r = requests.get(url, timeout=6)
+            if r.ok and UI_API in r.text:
+                _PAGE["html"] = r.text
+        except Exception:
+            pass
+    if _PAGE["html"]:
+        return _PAGE["html"]
     try:
         with open(os.path.join(BASE_DIR, "dashboard.html"), encoding="utf-8") as f:
             return f.read()
@@ -644,9 +821,8 @@ def start_dashboard(fleet):
                 self._login_page()
                 return
             if self.path.startswith("/api/status"):
-                q = self.path.partition("?")[2]
-                pair = dict(x.partition("=")[::2] for x in q.split("&") if x).get("pair")
-                self._send(200, json.dumps(snapshot(_SRV["fleet"], pair)), "application/json")
+                q = dict(x.partition("=")[::2] for x in self.path.partition("?")[2].split("&") if x)
+                self._send(200, json.dumps(snapshot(_SRV["fleet"], q.get("pair"), q.get("trades") == "1")), "application/json")
             elif self.path in ("/", "/index.html"):
                 self._send(200, load_page(), "text/html; charset=utf-8")
             else:
@@ -655,6 +831,18 @@ def start_dashboard(fleet):
         def do_POST(self):
             if not self._authed():
                 self._send(401, '{"ok":false}', "application/json")
+                return
+            if self.path.startswith("/api/settings"):
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                    err, restart = apply_settings(body)
+                except Exception as e:
+                    err, restart = f"Ralat: {e}", False
+                if not err:
+                    log("Tetapan dikemas kini dari papan pemuka" + (" (mula semula)" if restart else ""))
+                    if restart:
+                        RUN["restart"] = True
+                self._send(200 if not err else 400, json.dumps({"ok": not err, "error": err, "restart": restart}), "application/json")
                 return
             if self.path.startswith("/api/cmd/"):
                 cmd = "/" + self.path.rsplit("/", 1)[-1]
@@ -690,9 +878,16 @@ def start_dashboard(fleet):
             pass
 
 
+class _Restart(Exception):
+    pass
+
+
 async def main():
     if not requests:
         sys.exit("Pakej 'requests' belum dipasang. Jalankan: pip install -r requirements.txt")
+    load_settings()
+    _STRATS.clear()
+    RUN["restart"] = False
     tg = Telegram()
     fleet = Fleet(tg)
     names = ", ".join(LABELS[s] for s in strategies())
@@ -700,7 +895,20 @@ async def main():
     tg.send(f"Bot PAPER bermula. Syiling: {coins}. Strategi: {names}. Candle {C.TIMEFRAME} minit, "
             f"TP {C.TP_PCT}% SL {C.SL_PCT}%, saiz {rm(C.TRADE_SIZE_RM)}, modal {rm(C.PAPER_START_RM)} setiap akaun.")
     start_dashboard(fleet)
-    await asyncio.gather(feed_loop(fleet), command_loop(fleet))
+
+    async def watch():
+        while not RUN["restart"]:
+            await asyncio.sleep(1)
+
+    tasks = [asyncio.create_task(c) for c in (feed_loop(fleet), command_loop(fleet), watch())]
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for t in pending:
+        t.cancel()
+    if RUN["restart"]:
+        log("Bot dimulakan semula dengan tetapan baharu.")
+        return "restart"
+    for t in done:
+        t.result()
 
 
 # ------------------------------------------------------------------ Mod ujian
@@ -732,6 +940,7 @@ def simulasi(days=10):
     for f in os.listdir(DATA):
         os.remove(os.path.join(DATA, f))
     random.seed(42)
+    load_settings()
     fleet = Fleet(Telegram())
     prices = {p: 10 ** random.uniform(-0.5, 5) for p in fleet.hubs}
     t = int(dt.datetime(2026, 1, 5, tzinfo=MYT).timestamp())
@@ -755,6 +964,7 @@ if __name__ == "__main__":
         asyncio.run(semak())
     else:
         try:
-            asyncio.run(main())
+            while asyncio.run(main()) == "restart":
+                pass
         except KeyboardInterrupt:
             print("\nBot dihentikan. Data tersimpan dalam folder data/.")

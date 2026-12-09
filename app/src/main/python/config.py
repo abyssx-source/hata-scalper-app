@@ -1,5 +1,5 @@
 # ============================================================
-#  TETAPAN BOT HATA (v1 - MOD PAPER)
+#  TETAPAN BOT HATA (v1.4 - MOD PAPER)
 #  Ubah nilai di bawah, simpan fail, kemudian jalankan semula bot.
 #  Mod Paper TIDAK guna duit sebenar dan TIDAK perlukan API key.
 # ============================================================
@@ -17,7 +17,7 @@ TIMEFRAME = 5            # saiz candle dalam minit: 1, 5, 15, 30, 60 atau 240
 # "ma"       : beli bila MA pantas silang ke atas MA perlahan
 # "breakout" : beli bila candle tutup melepasi paras tertinggi BREAKOUT_N candle
 # "limit"    : beli bila harga turun ke LIMIT_PRICE (RM) - hanya aktif jika LIMIT_PRICE bukan 0
-STRATEGIES = ["rsi", "ma", "breakout", "limit"]
+STRATEGIES = ["rsi", "ma", "breakout"]
 RSI_LEVEL = 30
 MA_FAST = 9
 MA_SLOW = 21
@@ -32,7 +32,7 @@ MAX_HOLD_MIN = 0         # jual paksa selepas sekian minit (0 = tiada had)
 # --- Saiz dan kos ---
 PAPER_START_RM = 1000    # modal olok-olok permulaan (untuk SETIAP strategi)
 TRADE_SIZE_RM = 300      # jumlah RM setiap trade (minimum Hata: RM10)
-FEE_PCT = 0.40           # yuran Hata setiap belian/jualan (%) - semak tier akaun anda
+FEE_PCT = 0.40           # yuran taker Hata, tier asas (0.1-0.4% ikut volum 30 hari). Order maker = 0%
 SLIP_PCT = 0.05          # anggaran slippage (%) - harga sebenar biasanya lebih teruk sedikit
 
 # --- Brek keselamatan ---
@@ -58,3 +58,6 @@ OPEN_BROWSER = True      # buka papan pemuka secara automatik bila bot mula (dal
 # Biar False kecuali anda sudah pasang Tailscale. PIN WAJIB diisi jika True.
 ALLOW_REMOTE = False
 DASHBOARD_PIN = ""       # contoh: "482915" (jangan guna tarikh lahir)
+
+# --- Reka bentuk papan pemuka dimuat dari GitHub (kosongkan untuk guna salinan tempatan sahaja) ---
+DASHBOARD_URL = "https://raw.githubusercontent.com/abyssx-source/hata-scalper-app/main/app/src/main/python/dashboard.html"
