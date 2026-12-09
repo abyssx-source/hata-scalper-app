@@ -101,7 +101,7 @@ class MainActivity : AppCompatActivity() {
     /** Dipanggil oleh papan pemuka untuk semak kesihatan app. */
     inner class Bridge {
         @JavascriptInterface
-        fun batteryOk(): Boolean = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+        fun batteryOk(): Boolean = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
 
         @JavascriptInterface
         fun openBattery() {
