@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -45,7 +46,18 @@ class MainActivity : AppCompatActivity() {
         web.setBackgroundColor(0xFF1B1C24.toInt())
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        web.settings.setSupportMultipleWindows(false)
+        web.addJavascriptInterface(Bridge(), "HataApp")
         web.webViewClient = object : WebViewClient() {
+            // Eksport data: buka dalam Chrome supaya fail ZIP dimuat turun ke folder Download
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                val u = req.url
+                if (u.path?.startsWith("/api/eksport") == true || (u.host != "127.0.0.1" && u.host != "localhost")) {
+                    try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) { }
+                    return true
+                }
+                return false
+            }
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
                 if (req.isForMainFrame) retrySoon()
             }
@@ -84,6 +96,33 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
             } catch (_: Exception) { }
         }
+    }
+
+    /** Dipanggil oleh papan pemuka untuk semak kesihatan app. */
+    inner class Bridge {
+        @JavascriptInterface
+        fun batteryOk(): Boolean = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+        @JavascriptInterface
+        fun openBattery() {
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                    try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } catch (_: Exception) { }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAppSettings() {
+            runOnUiThread {
+                try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } catch (_: Exception) { }
+            }
+        }
+
+        @JavascriptInterface
+        fun version(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
     }
 
     override fun onResume() {

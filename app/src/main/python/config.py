@@ -33,7 +33,10 @@ MAX_HOLD_MIN = 0         # jual paksa selepas sekian minit (0 = tiada had)
 PAPER_START_RM = 1000    # modal olok-olok permulaan (untuk SETIAP strategi)
 TRADE_SIZE_RM = 300      # jumlah RM setiap trade (minimum Hata: RM10)
 FEE_PCT = 0.40           # yuran taker Hata, tier asas (0.1-0.4% ikut volum 30 hari). Order maker = 0%
-SLIP_PCT = 0.05          # anggaran slippage (%) - harga sebenar biasanya lebih teruk sedikit
+SLIP_PCT = 0.05          # slippage jika order book tidak dapat dibaca
+BOOK_PRICING = True      # paper trade guna harga order book sebenar (ask untuk beli, bid untuk jual)
+ORDER_MODE = "taker"     # "taker" = beli/jual serta-merta (yuran 0.40%); "maker" = order limit (yuran 0%, mungkin tak dipenuhi)
+MAKER_WAIT_MIN = 10      # mod maker: batalkan order limit jika tidak dipenuhi dalam sekian minit
 
 # --- Brek keselamatan ---
 MAX_TRADES_PER_DAY = 5   # had trade sehari

@@ -13,7 +13,7 @@ Cara guna:
   python bot.py --semak      -> uji sambungan ke Hata, kemudian keluar
   python bot.py --simulasi   -> uji logik bot dengan harga rekaan (luar talian)
 """
-import asyncio, collections, csv, datetime as dt, json, math, os, pkgutil, random, sys, threading, time, webbrowser
+import asyncio, collections, csv, datetime as dt, io, json, math, os, pkgutil, random, sys, threading, time, webbrowser, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import config as C
@@ -37,7 +37,7 @@ LABELS = {"rsi": "RSI terlebih jual", "ma": "Silang purata (MA)", "breakout": "B
 
 _sim_clock = [None]
 RUN = {"paused": False, "restart": False}
-UI_API = "HATA-UI-API:4"          # papan pemuka mesti mempunyai penanda ini
+UI_API = "HATA-UI-API:6"          # papan pemuka mesti mempunyai penanda ini
 
 # Syiling patuh Syariah (senarai SC) yang ada pasangan MYR di Hata
 SHARIAH = ["BTCMYR", "ETHMYR", "SOLMYR", "XRPMYR", "ADAMYR", "XLMMYR", "LTCMYR", "BCHMYR",
@@ -52,7 +52,11 @@ EDITABLE = {
     "RSI_LEVEL": (int, 5, 50), "MA_FAST": (int, 2, 100), "MA_SLOW": (int, 3, 300), "BREAKOUT_N": (int, 2, 300),
     "POLL_SECONDS": (int, 3, 120), "TIMEFRAME": (int, 1, 240),
     "PAIRS": (list, None, None), "STRATEGIES": (list, None, None),
+    "ORDER_MODE": (str, ("taker", "maker"), None), "MAKER_WAIT_MIN": (int, 1, 240), "BOOK_PRICING": (bool, None, None),
 }
+TRADE_COLS = ["masuk", "keluar", "harga_masuk", "harga_keluar", "kuantiti", "kos_rm", "hasil_rm",
+              "untung_rugi_rm", "sebab_masuk", "sebab_keluar", "sah", "mod", "spread_pct"]
+TRADE_DEFAULTS = {"sah": "ya", "mod": "taker", "spread_pct": ""}
 RESTART_KEYS = {"PAIRS", "STRATEGIES", "TIMEFRAME"}
 SETTINGS_FILE = os.path.join(DATA, "settings.json")
 
@@ -73,6 +77,58 @@ def current_settings():
     return {k: getattr(C, k, None) for k in EDITABLE}
 
 
+# ------------------------------------------------------------------ Order book (harga sebenar untuk paper)
+def get_book(pair):
+    r = requests.get(f"{C.API_BASE}/orderbook/api/orderbook", params={"pair_name": pair}, timeout=6)
+    r.raise_for_status()
+    d = (r.json() or {}).get("data") or {}
+    asks = sorted((float(x["price"]), float(x["qty"])) for x in (d.get("asks") or []))
+    bids = sorted(((float(x["price"]), float(x["qty"])) for x in (d.get("bids") or [])), reverse=True)
+    return asks, bids
+
+
+def walk_buy(asks, rm_amount):
+    """Purata harga bila membeli RM tertentu dengan 'memakan' senarai ask."""
+    spent = qty = 0.0
+    for p, q in asks:
+        take = min(q, (rm_amount - spent) / p)
+        spent += take * p; qty += take
+        if spent >= rm_amount - 1e-9:
+            return spent / qty, True
+    return (spent / qty if qty else None), False
+
+
+def walk_sell(bids, qty_amount):
+    got = sold = 0.0
+    for p, q in bids:
+        take = min(q, qty_amount - sold)
+        got += take * p; sold += take
+        if sold >= qty_amount - 1e-12:
+            return got / sold, True
+    return (got / sold if sold else None), False
+
+
+def book_price(pair, side, rm_amount=None, qty=None):
+    """Pulangkan (harga, spread_pct) dari order book, atau (None, None) jika gagal."""
+    if SIM or not getattr(C, "BOOK_PRICING", True) or not requests:
+        return None, None
+    try:
+        asks, bids = get_book(pair)
+        if not asks or not bids:
+            return None, None
+        spread = (asks[0][0] - bids[0][0]) / ((asks[0][0] + bids[0][0]) / 2) * 100
+        if side == "buy":
+            px, full = walk_buy(asks, rm_amount)
+        else:
+            px, full = walk_sell(bids, qty)
+        if px and not full:   # buku terlalu nipis: anggap baki dipenuhi 1% lebih teruk
+            px = px * (1.01 if side == "buy" else 0.99)
+        return px, spread
+    except Exception as e:
+        log(f"{pair}: order book gagal ({e}), guna harga terakhir")
+        return None, None
+
+
 def apply_settings(new):
     """Sahkan, simpan dan guna tetapan. Pulangkan (ralat, perlu_mula_semula)."""
     clean = {}
@@ -81,7 +137,13 @@ def apply_settings(new):
             continue
         typ, lo, hi = EDITABLE[k]
         try:
-            if typ is list:
+            if typ is bool:
+                v = v in (True, 1, "1", "true", "ya", "on")
+            elif typ is str:
+                v = str(v).strip().lower()
+                if v not in lo:
+                    return f"Nilai {k} tidak sah.", False
+            elif typ is list:
                 v = [str(x).strip().upper() if k == "PAIRS" else str(x).strip().lower() for x in v]
                 if k == "PAIRS":
                     v = [x for x in v if x in SHARIAH]
@@ -282,17 +344,22 @@ class Engine:
         self.st = self._load_state()
 
     def _migrate_csv(self):
-        """Tambah lajur 'sah' pada fail trade lama."""
+        """Pastikan fail trade lama mempunyai semua lajur terkini."""
         if not os.path.exists(self.trade_file):
             return
         with open(self.trade_file, newline="") as f:
-            rows = list(csv.reader(f))
-        if rows and "sah" not in rows[0]:
-            rows[0].append("sah")
-            for r in rows[1:]:
-                r.append("ya")
-            with open(self.trade_file, "w", newline="") as f:
-                csv.writer(f).writerows(rows)
+            rows = list(csv.DictReader(f))
+            f.seek(0)
+            head = next(csv.reader(f), [])
+        if head == TRADE_COLS:
+            return
+        head = ["kuantiti" if h == "kuantiti_btc" else h for h in head]
+        with open(self.trade_file, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(TRADE_COLS)
+            for r in rows:
+                r = {("kuantiti" if k == "kuantiti_btc" else k): v for k, v in r.items()}
+                w.writerow([r.get(c) or TRADE_DEFAULTS.get(c, "") for c in TRADE_COLS])
 
     def _migrate_old(self):
         """Fail versi lama (BTC sahaja) dipindahkan ke nama baharu."""
@@ -325,9 +392,8 @@ class Engine:
         with open(self.trade_file, "a", newline="") as f:
             w = csv.writer(f)
             if new:
-                w.writerow(["masuk", "keluar", "harga_masuk", "harga_keluar", "kuantiti",
-                            "kos_rm", "hasil_rm", "untung_rugi_rm", "sebab_masuk", "sebab_keluar", "sah"])
-            w.writerow(row)
+                w.writerow(TRADE_COLS)
+            w.writerow(list(row) + [""] * (len(TRADE_COLS) - len(row)))
 
     def send(self, text):
         self.tg.send(f"{self.tag} {text}", self.strat)
@@ -343,7 +409,7 @@ class Engine:
 
     def can_enter(self):
         s = self.st
-        if RUN["paused"] or s["pos"]:
+        if RUN["paused"] or s["pos"] or s.get("pending"):
             return False
         if s["day_trades"] >= C.MAX_TRADES_PER_DAY:
             return False
@@ -354,36 +420,71 @@ class Engine:
             return False
         return s["cash"] >= 10
 
-    def buy(self, price, why):
+    def signal_buy(self, price, why):
+        """Isyarat beli: taker beli serta-merta; maker letak order limit maya dan tunggu."""
+        if getattr(C, "ORDER_MODE", "taker") == "maker":
+            bp, spread = book_price(self.hub.pair, "sell", qty=1e-12)       # harga bid terbaik
+            limit = min(price, bp) if bp else price * 0.999
+            self.st["pending"] = {"limit": limit, "t": int(now().timestamp()), "why": why, "spread": spread}
+            self._save_state()
+            self.send(f"ORDER MAKER @ {fp(limit)} (menunggu {C.MAKER_WAIT_MIN} minit)\nSebab: {why}")
+        else:
+            self.buy(price, why)
+
+    def check_pending(self, price):
+        pd = self.st.get("pending")
+        if not pd:
+            return
+        if price <= pd["limit"]:
+            self.st["pending"] = None
+            self.buy(pd["limit"], pd["why"], maker=True, spread=pd.get("spread"))
+        elif now().timestamp() - pd["t"] > C.MAKER_WAIT_MIN * 60:
+            self.st["pending"] = None
+            self.st["missed"] = self.st.get("missed", 0) + 1
+            self._save_state()
+            self.send(f"Order maker @ {fp(pd['limit'])} tidak dipenuhi dalam {C.MAKER_WAIT_MIN} minit, dibatalkan.")
+
+    def buy(self, price, why, maker=False, spread=None):
         s = self.st
         size = min(C.TRADE_SIZE_RM, s["cash"])
         if size < 10:
             return
-        fill = price * (1 + C.SLIP_PCT / 100)
-        fee = size * C.FEE_PCT / 100
+        if maker:
+            fill, fee = price, 0.0
+        else:
+            bp, spread = book_price(self.hub.pair, "buy", rm_amount=size)
+            fill = bp if bp else price * (1 + C.SLIP_PCT / 100)
+            fee = size * C.FEE_PCT / 100
         qty = (size - fee) / fill
         s["cash"] -= size
         s["pos"] = {"qty": qty, "entry": fill, "cost": size, "t": int(now().timestamp()),
-                    "tp": fill * (1 + C.TP_PCT / 100), "sl": fill * (1 - C.SL_PCT / 100), "why": why}
+                    "tp": fill * (1 + C.TP_PCT / 100), "sl": fill * (1 - C.SL_PCT / 100), "why": why,
+                    "mode": "maker" if maker else "taker", "spread": spread}
         s["day_trades"] += 1
         self._save_state()
         p = s["pos"]
-        self.send(f"BELI {rm(size)} @ {fp(fill)}\nSebab: {why}\nTP {fp(p['tp'])} | SL {fp(p['sl'])}")
+        self.send(f"BELI {rm(size)} @ {fp(fill)} ({'maker, yuran 0%' if maker else 'taker'})\nSebab: {why}\nTP {fp(p['tp'])} | SL {fp(p['sl'])}")
 
-    def sell(self, price, why):
+    def sell(self, price, why, maker=False):
         s = self.st; p = s["pos"]
         if not p:
             return
-        fill = price * (1 - C.SLIP_PCT / 100)
+        if maker:                       # take profit sebagai order limit maker: yuran 0%
+            fill, fee_pct = price, 0.0
+        else:
+            bp, _ = book_price(self.hub.pair, "sell", qty=p["qty"])
+            fill = bp if bp else price * (1 - C.SLIP_PCT / 100)
+            fee_pct = C.FEE_PCT
         gross = p["qty"] * fill
-        net = gross - gross * C.FEE_PCT / 100
+        net = gross - gross * fee_pct / 100
         pnl = net - p["cost"]
         s["cash"] += net; s["pos"] = None
         s["day_pnl"] += pnl; s["total_pnl"] += pnl; s["n"] += 1; s["wins"] += pnl > 0
         self._save_state()
         self._append_trade([tstr(p["t"]), now().strftime("%Y-%m-%d %H:%M"), float(f"{p['entry']:.6g}"), float(f"{fill:.6g}"),
                             f"{p['qty']:.8f}", round(p["cost"], 2), round(net, 2), round(pnl, 2), p["why"], why,
-                            "tidak" if p.get("gap") else "ya"])
+                            "tidak" if p.get("gap") else "ya", p.get("mode", "taker"),
+                            "" if p.get("spread") is None else round(p["spread"], 3)])
         wr = s["wins"] / s["n"] * 100
         if p.get("gap"):
             why += " (terjejas jurang)"
@@ -392,12 +493,16 @@ class Engine:
 
     def on_price(self, price):
         self.roll_day()
+        self.check_pending(price)
         p = self.st["pos"]
         if p:
             if price <= p["sl"]:
                 self.sell(price, "Cut loss")
             elif price >= p["tp"]:
-                self.sell(price, "Take profit")
+                if p.get("mode") == "maker":
+                    self.sell(p["tp"], "Take profit", maker=True)
+                else:
+                    self.sell(price, "Take profit")
             elif C.MAX_HOLD_MIN and now().timestamp() - p["t"] >= C.MAX_HOLD_MIN * 60:
                 self.sell(price, "Masa tamat")
         elif self.strat == "limit" and price <= C.LIMIT_PRICE and self.can_enter():
@@ -407,7 +512,7 @@ class Engine:
         if self.strat != "limit" and self.can_enter():
             why = entry_signal(self.strat, candles)
             if why:
-                self.buy(candles[-1]["c"], why)
+                self.signal_buy(candles[-1]["c"], why)
 
 
 # ------------------------------------------------------------------ Hab harga (dikongsi semua strategi)
@@ -469,6 +574,8 @@ class Hub:
             self.candles, self.cur = [], None            # panaskan semula strategi dengan data baharu
             hit = 0
             for e in self.engines:
+                if e.st.get("pending"):
+                    e.st["pending"] = None; e._save_state()
                 if e.st["pos"] and not e.st["pos"].get("gap"):
                     e.st["pos"]["gap"] = True; e._save_state(); hit += 1
             self.tg.send(f"{self.pair}: bot terhenti {hrs:.1f} jam. Strategi dipanaskan semula"
@@ -503,6 +610,8 @@ class Fleet:
         self.hubs = {p: Hub(p, tg) for p in pairs()}
         self.ws_ok = False
         self.last_poll = 0
+        self.net_fail = None       # masa sambungan mula gagal
+        self.net_told = False
         self._import_seed()
 
     def _import_seed(self):
@@ -638,6 +747,9 @@ async def feed_loop(fleet):
         while True:
             try:
                 prices = await asyncio.to_thread(get_prices)
+                if fleet.net_fail and fleet.net_told:
+                    fleet.tg.send(f"Sambungan ke Hata pulih selepas {(time.time() - fleet.net_fail) / 60:.0f} minit.")
+                fleet.net_fail, fleet.net_told = None, False
                 for p, h in fleet.hubs.items():
                     if p in prices:
                         h.change = prices[p][1]
@@ -647,6 +759,11 @@ async def feed_loop(fleet):
                 fleet.last_poll = time.time()
             except Exception as e:
                 log(f"Gagal dapat harga: {e}")
+                fleet.net_fail = fleet.net_fail or time.time()
+                if not fleet.net_told and time.time() - fleet.net_fail > 120:
+                    fleet.net_told = True
+                    fleet.tg.send("Tiada sambungan ke Hata sejak "
+                                  f"{dt.datetime.fromtimestamp(fleet.net_fail, MYT):%H:%M}. Semak internet atau tetapan bateri.")
             await asyncio.sleep(C.POLL_SECONDS)
 
     await asyncio.gather(ws_forever(), poll_forever())
@@ -683,7 +800,8 @@ def trade_rows(e):
         try:
             out.append({"pair": e.hub.pair, "coin": e.coin, "key": e.strat, "masuk": r.get("masuk"),
                         "keluar": r.get("keluar"), "pnl": float(r.get("untung_rugi_rm") or 0),
-                        "sah": (r.get("sah") or "ya") != "tidak", "why": r.get("sebab_keluar") or ""})
+                        "sah": (r.get("sah") or "ya") != "tidak", "why": r.get("sebab_keluar") or "",
+                        "mod": r.get("mod") or "taker", "label": LABELS.get(e.strat, e.strat)})
         except Exception:
             pass
     return out
@@ -717,6 +835,18 @@ def snapshot(fleet, pair=None, with_trades=False):
             cst["n"] += st["n"]; cst["pnl"] += st["pnl"]
             ranking.append({"pair": p, "coin": p.replace("MYR", ""), "key": e.strat, "label": LABELS[e.strat],
                             "pnl": st["pnl"], "n": st["n"], "wins": st["wins"], "open": bool(e.st["pos"])})
+        if with_trades:
+            for e in h.engines:
+                ps = e.st.get("pos"); pd = e.st.get("pending")
+                if ps:
+                    _, ur = acct_summary(e, h.last_price)
+                    all_trades.append({"pair": p, "coin": e.coin, "key": e.strat, "label": LABELS[e.strat], "open": True,
+                                       "masuk": tstr(ps["t"]), "keluar": "", "pnl": ur or 0, "sah": not ps.get("gap"),
+                                       "why": "Posisi terbuka", "mod": ps.get("mode", "taker")})
+                elif pd:
+                    all_trades.append({"pair": p, "coin": e.coin, "key": e.strat, "label": LABELS[e.strat], "open": True,
+                                       "pending": True, "masuk": tstr(pd["t"]), "keluar": "", "pnl": 0, "sah": True,
+                                       "why": f"Order maker @ {fp(pd['limit'])}", "mod": "maker"})
         coins.append({"pair": p, "coin": p.replace("MYR", ""), "price": h.last_price, "change": h.change,
                       "pnl": round(cst["pnl"], 2), "open": sum(1 for e in h.engines if e.st["pos"]), "n": cst["n"]})
     ranking.sort(key=lambda x: (-x["pnl"], -x["n"]))
@@ -732,6 +862,7 @@ def snapshot(fleet, pair=None, with_trades=False):
         "candles": [{"t": k["t"], "o": k["o"], "h": k["h"], "l": k["l"], "c": k["c"]} for k in ks],
         "strategies": strats, "coins": coins, "ranking": ranking, "events": list(EVENTS),
         "settings": current_settings(), "shariah": SHARIAH, "labels": LABELS,
+        "net": {"ok": fleet.net_fail is None, "since": fleet.net_fail},
         "allTrades": all_trades if with_trades else None,
     }
 
@@ -819,6 +950,22 @@ def start_dashboard(fleet):
                 return
             if not self._authed():
                 self._login_page()
+                return
+            if self.path.startswith("/api/eksport"):
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                    for name in sorted(os.listdir(DATA)):
+                        p = os.path.join(DATA, name)
+                        if os.path.isfile(p) and name.endswith((".csv", ".json")):
+                            z.write(p, name)
+                b = buf.getvalue()
+                fname = f"hata_data_{now():%Y%m%d_%H%M}.zip"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
                 return
             if self.path.startswith("/api/status"):
                 q = dict(x.partition("=")[::2] for x in self.path.partition("?")[2].split("&") if x)

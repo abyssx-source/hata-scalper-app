@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!--HATA-UI-API:4-->
+<!--HATA-UI-API:6-->
 <html lang="ms"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="theme-color" content="#1b1c24">
 <title>Hata Scalper</title>
@@ -40,6 +40,10 @@ button{font:inherit;color:inherit}button:focus-visible,input:focus-visible,selec
 .bell{position:relative}.bell b{position:absolute;top:10px;right:11px;width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 8px var(--acc);display:none}.bell.has b{display:block}
 .down{display:none;margin:0 0 14px;padding:12px 14px;border-radius:16px;background:linear-gradient(145deg,#3a1d2a,#2a1720);color:#ffd2da;font-size:13px}.down.show{display:block}
 .warm{margin:0 0 14px;padding:10px 14px;color:var(--warn);font-size:12px}
+.health{margin:0 0 14px;padding:12px 14px;border-radius:18px;font-size:13px;display:grid;gap:10px}
+.health .h{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.health .h span{flex:1}.health .h.warn{color:var(--warn)}.health .h.bad{color:var(--dn)}
+.health button{border:0;border-radius:99px;padding:8px 14px;font-weight:600;background:linear-gradient(145deg,#8f7dff,#5f4de6);color:#fff;cursor:pointer;flex:none}
 </style>
 <header class="top">
   <div><div class="brand"><i></i>HATA SCALPER · PAPER</div><h1 id="greet">Selamat datang, <span>Ryan</span></h1><p id="greetSub">Menyambung ke bot…</p></div>
@@ -47,6 +51,7 @@ button{font:inherit;color:inherit}button:focus-visible,input:focus-visible,selec
 </header>
 <div class="down" id="down"></div>
 <div class="warm well" id="warm" hidden></div>
+<div class="health" id="health" hidden></div>
 
 <!-- ============ UTAMA ============ -->
 <style>
@@ -162,6 +167,12 @@ details.how{margin-top:14px;padding:12px 14px;border-radius:18px}details.how sum
 .srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}.srow:last-child{border:0}
 .srow .nmv{font-weight:600}.srow .nmv small{font-weight:400;color:var(--mute)}
 .srow .wr{grid-column:1/-1;display:flex;align-items:center;gap:8px}.srow .wr .tr{height:6px}.srow .wr em{font-style:normal;font-size:12px;min-width:84px;text-align:right;color:var(--mute)}
+.tlist{display:grid;gap:8px}
+.tl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:10px 12px 10px 14px;border-radius:14px;background:var(--bg);box-shadow:var(--in);border-left:4px solid var(--mute);font-size:12px}
+.tl b{font-size:14px;font-variant-numeric:tabular-nums}.tl .nm2{font-weight:600;font-size:13px}.tl .x{color:var(--mute)}
+.tl.open{border-left-color:var(--acc)}.tl.win{border-left-color:var(--up)}.tl.loss{border-left-color:var(--dn)}.tl.bad{border-left-color:var(--warn)}
+.badge{display:inline-block;font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;margin-left:4px;vertical-align:1px}
+.badge.open{background:rgba(157,140,255,.18);color:var(--acc)}.badge.win{background:rgba(75,227,176,.16);color:var(--up)}.badge.loss{background:rgba(255,111,134,.16);color:var(--dn)}.badge.bad{background:rgba(255,196,107,.16);color:var(--warn)}.badge.mk{background:rgba(94,231,255,.14);color:var(--cy)}
 .best{font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:linear-gradient(180deg,#ffe28a,#f7b733);color:#3a2600;margin-left:6px;vertical-align:1px}
 </style>
 <section class="page" id="p-stat">
@@ -171,12 +182,15 @@ details.how{margin-top:14px;padding:12px 14px;border-radius:18px}details.how sum
       <div><label>Strategi</label><div class="chips" id="fStrat"></div></div>
       <div><label>Syiling</label><div class="chips" id="fCoin"></div></div>
       <div><label>Tempoh</label><div class="chips" id="fTime"></div></div>
+      <div><label>Jenis order</label><div class="chips" id="fMode"></div></div>
       <label class="sw2"><input type="checkbox" id="fBad"> Masukkan trade terjejas jurang (tidak disyorkan)</label>
     </div>
   </section>
   <section class="card neu"><h2 id="sumT">Ringkasan</h2><div class="kpis" id="sKpi"></div><p class="note" id="sNote"></p></section>
   <section class="card neu"><h2>Strategi mana paling bagus?</h2><div id="sStrat"></div><p class="note">Disusun ikut win rate, kemudian untung. Kurang 10 trade: belum boleh dipercayai.</p></section>
   <section class="card neu"><h2>Ikut syiling</h2><div id="sCoin"></div></section>
+  <section class="card neu"><h2>Senarai trade</h2><div class="chips" id="fStat" style="margin-bottom:12px"></div><div class="tlist" id="tList"></div><p class="note" id="tMore"></p></section>
+  <section class="card neu"><h2>Eksport data</h2><p class="note" style="margin:0 0 12px">Muat turun semua candle, trade dan tetapan dalam satu fail ZIP. Fail dibuka dalam Chrome dan disimpan dalam folder Download. Hantar fail itu kepada Claude untuk analisis atau ujian TP/SL.</p><a class="pill" id="bExport" href="/api/eksport" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none">Eksport data (ZIP)</a></section>
 </section>
 
 <!-- ============ TETAPAN ============ -->
@@ -209,7 +223,10 @@ details.how{margin-top:14px;padding:12px 14px;border-radius:18px}details.how sum
       <div class="fld"><label>Saiz setiap trade (RM)</label><input type="number" data-k="TRADE_SIZE_RM" step="10"></div>
       <div class="fld"><label>Modal setiap akaun (RM)</label><input type="number" data-k="PAPER_START_RM" step="100"><small>Untuk akaun baharu sahaja.</small></div>
       <div class="fld"><label>Yuran (%)</label><input type="number" data-k="FEE_PCT" step="0.01"><small>Taker Hata tier asas 0.40%. Maker 0%.</small></div>
-      <div class="fld"><label>Slippage (%)</label><input type="number" data-k="SLIP_PCT" step="0.01"></div>
+      <div class="fld"><label>Slippage (%)</label><input type="number" data-k="SLIP_PCT" step="0.01"><small>Hanya bila order book gagal dibaca.</small></div>
+      <div class="fld"><label>Jenis order</label><select data-k="ORDER_MODE" data-t="s"><option value="taker">Taker (serta-merta)</option><option value="maker">Maker (limit, 0%)</option></select><small>Maker: yuran 0% tetapi mungkin tak dipenuhi.</small></div>
+      <div class="fld"><label>Tunggu order maker (minit)</label><input type="number" data-k="MAKER_WAIT_MIN" step="1"></div>
+      <div class="fld" style="grid-column:1/-1"><label>Harga paper trade</label><select data-k="BOOK_PRICING" data-t="b"><option value="true">Order book sebenar (bid/ask), disyorkan</option><option value="false">Harga terakhir + slippage</option></select></div>
     </div></section>
   <section class="card neu fs"><h2>Brek keselamatan</h2><div class="fgrid">
       <div class="fld"><label>Maks trade sehari</label><input type="number" data-k="MAX_TRADES_PER_DAY" step="1"><small>Setiap akaun.</small></div>
@@ -252,7 +269,7 @@ const cls=v=>v>0?'pos':v<0?'neg':'';
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 let D=null,off=0,lastPrice=null,sel=store.get('hata-sel'),pairSel=store.get('hata-pair'),seenEv=store.get('hata-ev'),page='utama',dirty=false;
 let view={n:120,end:0};   // zum carta: bilangan candle dipapar, anjakan dari hujung
-const F={strat:'all',coin:'all',time:'all',bad:false};
+const F={strat:'all',coin:'all',time:'all',mode:'all',stat:'all',bad:false};
 const S=()=>D&&(D.strategies.find(x=>x.key===sel)||D.strategies[0]);
 const LAB={rsi:'RSI terlebih jual',ma:'Silang purata (MA)',breakout:'Breakout',limit:'Harga had'};
 const SHORT={rsi:'RSI',ma:'MA',breakout:'Breakout',limit:'Had'};
@@ -389,29 +406,49 @@ function renderStat(){
   chipRow('fStrat',[['all','Semua'],...D.strategies.map(x=>[x.key,SHORT[x.key]])],F.strat,'strat');
   chipRow('fCoin',[['all','Semua'],...D.coins.map(c=>[c.pair,c.coin])],F.coin,'coin');
   chipRow('fTime',[['all','Semua'],['today','Hari ini'],['7','7 hari'],['30','30 hari']],F.time,'time');
+  chipRow('fMode',[['all','Semua'],['taker','Taker'],['maker','Maker']],F.mode,'mode');
   $('fBad').checked=F.bad;
   if(!D.allTrades){$('sKpi').innerHTML='<p class="note">Memuatkan…</p>';return}
   const nowS=D.now,today=new Date((nowS+8*3600)*1000).toISOString().slice(0,10);
   const inTime=t=>{if(F.time==='all')return true;if(F.time==='today')return String(t.keluar).slice(0,10)===today;return nowS-tsOf(t.keluar)<=(+F.time)*86400};
-  const base=all.filter(t=>(F.bad||t.sah)&&inTime(t));
+  const closed=all.filter(t=>!t.open);
+  const base=closed.filter(t=>(F.bad||t.sah)&&inTime(t)&&(F.mode==='all'||t.mod===F.mode));
   const rows=base.filter(t=>(F.strat==='all'||t.key===F.strat)&&(F.coin==='all'||t.pair===F.coin));
   const agg=a=>{const w=a.filter(t=>t.pnl>0),l=a.filter(t=>t.pnl<=0),sw=w.reduce((s,t)=>s+t.pnl,0),sl=l.reduce((s,t)=>s+t.pnl,0);return{n:a.length,w:w.length,pnl:sw+sl,aw:w.length?sw/w.length:null,al:l.length?sl/l.length:null,pf:sl<0?sw/-sl:(sw>0?Infinity:null)}};
   const A=agg(rows),wr=A.n?A.w/A.n*100:null;
   $('sumT').textContent='Ringkasan'+(F.strat!=='all'?' · '+SHORT[F.strat]:'')+(F.coin!=='all'?' · '+F.coin.replace('MYR',''):'');
   $('sKpi').innerHTML=[['Trade',A.n,''],['Win rate',wr==null?'-':wr.toFixed(0)+'%',''],['Untung bersih',rm(A.pnl),cls(A.pnl)],['Purata menang',A.aw==null?'-':rm(A.aw),'pos'],['Purata rugi',A.al==null?'-':rm(A.al),'neg'],['Profit factor',A.pf==null?'-':A.pf===Infinity?'∞':A.pf.toFixed(2),A.pf>1?'pos':A.pf!=null?'neg':'']].map(([a,b,c])=>`<div class="kpi well"><span>${a}</span><b class="${c}">${esc(b)}</b></div>`).join('');
-  const bad=all.filter(t=>!t.sah).length;$('sNote').textContent=`Untung selepas yuran dan cut loss. Modal setiap trade RM${D.size}: purata ${A.n?(A.pnl/A.n/D.size*100).toFixed(2):'0.00'}% setiap trade.`+(bad&&!F.bad?` ${bad} trade terjejas jurang tidak dikira.`:'');
+  const bad=closed.filter(t=>!t.sah).length;$('sNote').textContent=`Untung selepas yuran dan cut loss. Modal setiap trade RM${D.size}: purata ${A.n?(A.pnl/A.n/D.size*100).toFixed(2):'0.00'}% setiap trade.`+(bad&&!F.bad?` ${bad} trade terjejas jurang tidak dikira.`:'');
   const group=(key,labF,src)=>{const m={};for(const t of src){(m[t[key]]=m[t[key]]||[]).push(t)}return Object.entries(m).map(([k,a])=>({k,lab:labF(k),...agg(a)})).sort((x,y)=>(y.w/y.n)-(x.w/x.n)||y.pnl-x.pnl)};
   const listHTML=(arr)=>{if(!arr.length)return '<p class="note" style="margin:0">Belum ada trade untuk penapis ini.</p>';const top=arr.find(x=>x.n>=3);
     return arr.map(x=>{const w=x.n?x.w/x.n*100:0;return `<div class="srow"><span class="nmv">${esc(x.lab)}${x===top?'<span class="best">TERBAIK</span>':''}<br><small>${x.n} trade${x.n<10?' · sampel kecil':''}</small></span><b class="${cls(x.pnl)}">${rm(x.pnl)}</b><span class="wr"><span class="tr ${w>=60?'ready':''}"><i style="width:${w}%"></i></span><em>Win ${w.toFixed(0)}% (${x.w}/${x.n})</em></span></div>`}).join('')};
   $('sStrat').innerHTML=listHTML(group('key',k=>LAB[k]||k,base.filter(t=>F.coin==='all'||t.pair===F.coin)));
   $('sCoin').innerHTML=listHTML(group('coin',k=>k,base.filter(t=>F.strat==='all'||t.key===F.strat)));
+  // senarai trade berkod warna
+  const st0=t=>t.open?'open':!t.sah?'bad':t.pnl>0?'win':'loss';
+  const counts={all:0,open:0,win:0,loss:0,bad:0};
+  const pool=all.filter(t=>(F.strat==='all'||t.key===F.strat)&&(F.coin==='all'||t.pair===F.coin)&&(F.mode==='all'||t.mod===F.mode)&&(t.open||inTime(t)));
+  pool.forEach(t=>{counts.all++;counts[st0(t)]++});
+  const SL={all:'Semua',open:'Terbuka',win:'Menang',loss:'Rugi',bad:'Terjejas'};
+  chipRow('fStat',Object.keys(SL).map(k=>[k,`${SL[k]} (${counts[k]})`]),F.stat,'stat');
+  const list=pool.filter(t=>F.stat==='all'||st0(t)===F.stat).sort((a,b)=>(b.open-a.open)||String(b.keluar||b.masuk).localeCompare(String(a.keluar||a.masuk)));
+  const BL={open:'TERBUKA',win:'MENANG',loss:'RUGI',bad:'TERJEJAS'};
+  $('tList').innerHTML=list.slice(0,150).map(t=>{const k=st0(t);return `<div class="tl ${k}"><span class="nm2">${esc(t.coin)} · ${esc(SHORT[t.key]||t.key)}<span class="badge ${k}">${t.pending?'MENUNGGU':BL[k]}</span>${t.mod==='maker'?'<span class="badge mk">MAKER</span>':''}</span><b class="${t.open?'':cls(t.pnl)}">${t.pending?'—':rm(t.pnl)}</b><span class="x">${esc(String(t.masuk).slice(5))}${t.keluar?' → '+esc(String(t.keluar).slice(11)):''}</span><span class="x">${esc(t.why)}</span></div>`}).join('')||'<p class="note" style="margin:0">Tiada trade untuk penapis ini.</p>';
+  $('tMore').textContent=list.length>150?`Menunjukkan 150 daripada ${list.length}. Gunakan penapis untuk sempitkan.`:(list.some(t=>t.open&&!t.pending)?'Untung/rugi posisi terbuka ialah nilai semasa selepas yuran jual.':'');
 }
 function fillSettings(force){
   if(dirty&&!force)return;const s=D.settings;
-  document.querySelectorAll('#p-set [data-k]').forEach(el=>{el.value=s[el.dataset.k]});
+  document.querySelectorAll('#p-set [data-k]').forEach(el=>{el.value=String(s[el.dataset.k])});
   const cur=new Set(s.PAIRS);$('sPairs').innerHTML=D.shariah.map(p=>`<button class="chip ${cur.has(p)?'on':''}" type="button" data-v="${p}">${p.replace('MYR','')}</button>`).join('');
   const cs=new Set(s.STRATEGIES);$('sStrats').innerHTML=['rsi','ma','breakout'].map(k=>`<button class="chip ${cs.has(k)?'on':''}" type="button" data-v="${k}">${SHORT[k]}</button>`).join('');
   if(force){$('saveMsg').textContent='Tukar mana-mana nilai, kemudian simpan.';$('saveMsg').className='mute'}dirty=false;
+}
+function health(){
+  const out=[];const A=window.HataApp;
+  try{if(A&&!A.batteryOk())out.push(['warn','Pengoptimuman bateri masih aktif. Telefon boleh putuskan internet bot bila tidur.','Betulkan','bat'])}catch(e){}
+  if(D.net&&!D.net.ok&&D.net.since){const m=Math.round((D.now-D.net.since)/60);if(m>=1)out.push(['bad',`Tiada sambungan ke Hata sejak ${m} minit lalu.`,A?'Tetapan app':'','app'])}
+  const el=$('health');el.hidden=!out.length;el.className='health neu';
+  el.innerHTML=out.map(([c,t,b,k])=>`<div class="h ${c}"><span>${esc(t)}</span>${b?`<button type="button" data-h="${k}">${esc(b)}</button>`:''}</div>`).join('');
 }
 function render(){
   const st=S();sel=st.key;pairSel=D.pair;
@@ -419,6 +456,7 @@ function render(){
   $('greetSub').textContent=D.paused?'Semua strategi dijeda.':`${D.coins.length*D.strategies.length} akaun paper berjalan`;
   const mx=Math.max(0,...D.strategies.map(x=>x.need||0)),w=$('warm');
   if(mx&&D.nCandles<mx){w.hidden=false;w.textContent=`Memanaskan strategi ${D.coin}: ${D.nCandles}/${mx} candle.`}else w.hidden=true;
+  health();
   const newest=D.events[0]&&D.events[0].t;$('bBell').classList.toggle('has',!!newest&&newest!==seenEv);
   if(page==='utama')renderUtama();if(page==='carta')renderCarta();if(page==='stat')renderStat();if(page==='set')fillSettings(false);
   clock();
@@ -449,6 +487,7 @@ const sheet=on=>{$('sheet').classList.toggle('show',on);$('scrim').classList.tog
 $('bSell').addEventListener('click',()=>{if(!D)return;$('shP').textContent=`Jual posisi paper ${D.coin} (${S().label}) pada ${px(D.price)}?`;sheet(true)});
 $('shNo').addEventListener('click',()=>sheet(false));$('scrim').addEventListener('click',()=>sheet(false));
 $('shYes').addEventListener('click',()=>{sheet(false);cmd('jual_'+D.pair+'_'+S().key)});
+$('health').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(!b||!window.HataApp)return;b.dataset.h==='bat'?HataApp.openBattery():HataApp.openAppSettings()});
 $('bBell').addEventListener('click',()=>{if(D&&D.events[0]){seenEv=D.events[0].t;store.set('hata-ev',seenEv)}$('bBell').classList.remove('has');go('utama');setTimeout(()=>$('activity').scrollIntoView({behavior:'smooth'}),50)});
 $('p-stat').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;F[b.dataset.f]=b.dataset.v;renderStat()});
 $('fBad').addEventListener('change',e=>{F.bad=e.target.checked;renderStat()});
@@ -456,7 +495,7 @@ $('p-set').addEventListener('input',()=>{dirty=true;$('saveMsg').textContent='Ad
 ['sPairs','sStrats'].forEach(id=>$(id).addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;b.classList.toggle('on');dirty=true;$('saveMsg').textContent='Ada perubahan belum disimpan.';$('saveMsg').className=''}));
 $('sReset').addEventListener('click',()=>{if(D)fillSettings(true)});
 $('sSave').addEventListener('click',async()=>{
-  const body={};document.querySelectorAll('#p-set [data-k]').forEach(el=>{body[el.dataset.k]=+el.value});
+  const body={};document.querySelectorAll('#p-set [data-k]').forEach(el=>{const t=el.dataset.t;body[el.dataset.k]=t==='s'?el.value:t==='b'?el.value==='true':+el.value});
   body.PAIRS=[...$('sPairs').querySelectorAll('.chip.on')].map(b=>b.dataset.v);body.STRATEGIES=[...$('sStrats').querySelectorAll('.chip.on')].map(b=>b.dataset.v);
   $('saveMsg').textContent='Menyimpan…';
   try{const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();

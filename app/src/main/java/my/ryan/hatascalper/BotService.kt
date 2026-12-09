@@ -1,7 +1,10 @@
 package my.ryan.hatascalper
 
+import android.app.AlarmManager
 import android.app.Notification
+import android.app.AlarmManager
 import android.app.NotificationChannel
+import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -11,6 +14,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.chaquo.python.Python
@@ -24,6 +28,16 @@ class BotService : Service() {
         const val NOTIF_ID = 1
         @Volatile var running = false
         @Volatile private var pythonStarted = false
+
+        /** Penggera pengawal: kejutkan app setiap ~10 minit walaupun telefon dalam mod Doze. */
+        fun scheduleWatchdog(ctx: Context) {
+            val am = ctx.getSystemService(AlarmManager::class.java) ?: return
+            val pi = PendingIntent.getBroadcast(
+                ctx, 7, Intent(ctx, WatchdogReceiver::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 10 * 60 * 1000L, pi)
+        }
 
         fun start(ctx: Context) {
             val i = Intent(ctx, BotService::class.java)
@@ -72,6 +86,7 @@ class BotService : Service() {
         }
         startPython()
         running = true
+        scheduleWatchdog(this)
         return START_STICKY
     }
 
